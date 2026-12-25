@@ -1,5 +1,11 @@
 [
   {
+    "id": "2026-12-buon-natale",
+    "titolo": "Buon Natale e buone feste! 🎄",
+    "testo": "Tanti auguri di buon Natale e buone feste a te e alla tua famiglia!\n\nGrazie per aver usato WME Fonti Stradali IT e per il tempo che dedichi alla mappa: ogni civico inserito aiuta qualcuno ad arrivare a destinazione.\n\nCi vediamo sulla mappa!\nFrancesco (checcoconf)",
+    "scade": "2027-01-06"
+  },
+  {
     "id": "2026-11-fvg-civici-regione",
     "titolo": "Friuli-Venezia Giulia: aggiorna per avere i civici della Regione",
     "testo": "Da questa versione, per il Friuli-Venezia Giulia lo script integra anche i civici georiferiti pubblicati dalla Regione (dati.friuliveneziagiulia.it). In FVG ANNCSU ha le coordinate solo per circa 4 civici su 10: con i dati regionali i civici utilizzabili diventano il doppio.\n\nPer averli effettua di nuovo il download del Friuli-Venezia Giulia: premi Aggiorna.",
