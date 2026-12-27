@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Fonti Stradali IT
 // @namespace    wme-fonti-it
-// @version      1.2.0
+// @version      1.2.1
 // @description  Confronta i segmenti del WME con i civici ufficiali ANNCSU (Istat/Agenzia Entrate): evidenzia i segmenti in lista, mostra i civici sulla mappa e compila nome via/contrada, localita, comune e numeri civici. A cura di checcoconf.
 // @author       Francesco Conforti (checcoconf)
 // @copyright    2026 Francesco Conforti
@@ -89,6 +89,11 @@
     const STORE_KEY = 'wmeFontiIT_v3';
     const GRID_CELL = 0.004; // ~440 m in latitudine
     const BYTES_PER_CIVICO = 16; // lon(4) + lat(4) + gid(4) + civico(2) + esponente(2)
+    // Versione del formato dei dati in locale: quando cambia il modo di leggere i file ANNCSU sale di
+    // uno, e le regioni salvate con una versione precedente vanno scaricate di nuovo (vedi daRileggere).
+    // 11 (1.2.1): numero dal campo METRICO, accessi senza numero civico riconosciuti, numeri fino a 6 cifre.
+    const PV = 11;
+    const daRileggere = r => !r.pv || r.pv < PV;
     const STALE_DAYS = 35; // ANNCSU aggiorna i dataset regionali con cadenza mensile: oltre questa soglia, avviso (mai scarico automatico)
     const ANNCSU_DL = 'https://anncsu.open.agenziaentrate.gov.it/age-inspire/opendata/anncsu/getds.php?INDIR_';
     const ISTAT_COMUNI = 'https://www.istat.it/storage/codici-unita-amministrative/Elenco-comuni-italiani.csv';
@@ -171,7 +176,7 @@
     let sdk = null;
     let ui = {};
     // Indice compatto in memoria (tutte le regioni caricate, unite)
-    let mem = { n: 0, lons: new Float32Array(0), lats: new Float32Array(0), gids: new Uint32Array(0), civn: new Uint16Array(0), cive: new Uint16Array(0), esps: [''], groups: [] };
+    let mem = { n: 0, lons: new Float32Array(0), lats: new Float32Array(0), gids: new Uint32Array(0), civn: new Uint32Array(0), cive: new Uint16Array(0), esps: [''], groups: [] };
     let grid = new Map();             // "gx_gy" -> array di indici civico
     let belNome = new Map();          // Belfiore -> nome comune (da ISTAT)
     let captured = new Map();         // segmentId -> {coords:[[lon,lat],...]}
@@ -1347,38 +1352,49 @@
         await downloadRegions(list, 'Download dei nuovi dati ANNCSU', ui.aggiorna);
     }
 
-    // Notifica "fonti locali": compare, una volta sola, quando una regione in locale non ha ancora
-    // i civici di una fonte che la riguarda (regione scaricata prima che la fonte entrasse nello
-    // script, o fonte non raggiungibile all'ultimo download). Dopo il nuovo download se ne va.
+    // Regioni in locale da scaricare di nuovo anche se ANNCSU non ha pubblicato niente: lette da una
+    // versione precedente dello script (daRileggere), o senza i civici di una fonte locale che le
+    // riguarda (regione scaricata prima che la fonte entrasse nello script, o fonte non raggiungibile
+    // all'ultimo download).
+    const regioniDaRifare = regs => [...new Set((regs || []).filter(r => r.reg && (daRileggere(r) || fontiMancanti(r).length)).map(r => r.reg))];
+
+    // Notifica nella campanella per le regioni da rifare: compare una volta sola per ogni motivo, e
+    // dopo il nuovo download se ne va.
     async function aggiornaAvvisoFonti(regs) {
         const client = await avvisi;
         if (!client) return;
         try {
             const fonti = [...new Set((regs || []).flatMap(fontiMancanti))];
-            if (!fonti.length) {
+            const vecchie = (regs || []).filter(daRileggere);
+            if (!fonti.length && !vecchie.length) {
                 if (client.notification.list().some(n => n.id === 'fonti')) client.notification.remove('fonti');
                 return;
             }
-            const visto = 'fonti-' + fonti.map(f => f.id).sort().join(',');
+            const visto = vecchie.length ? 'formato-' + PV : 'fonti-' + fonti.map(f => f.id).sort().join(',');
             const visti = avvisiVisti();
             if (visti.includes(visto)) return;
             visti.push(visto);
             try { GM_setValue(AVVISI_VISTI, JSON.stringify(visti)); } catch { /* al massimo si ripete */ }
-            const regioni = [...new Set(fonti.map(f => regNome(f.reg)))].join(', ');
+            const nomi = regioniDaRifare(regs).map(regNome).join(', ');
+            const perFonti = fonti.length ? `Oltre ad ANNCSU lo script integra i civici georiferiti ${fonti.map(f => f.ente).join(' e ')}: danno le coordinate a molti civici che in ANNCSU ne sono privi.\n\n` : '';
             client.notification.add({
                 id: 'fonti',
-                title: `${regioni}: altri civici disponibili`,
-                message: `Oltre ad ANNCSU lo script integra i civici georiferiti ${fonti.map(f => f.ente).join(' e ')}: danno le coordinate a molti civici che in ANNCSU ne sono privi.\n\nNei dati che hai in locale (${regioni}) non ci sono ancora: premi Aggiorna per effettuare di nuovo il download.`,
+                title: vecchie.length ? 'Civici: serve un nuovo download dei dati' : `${nomi}: altri civici disponibili`,
+                message: vecchie.length
+                    ? 'Da questa versione lo script legge anche i civici dei circa 230 comuni con la numerazione metrica (Lucca, Livigno\u2026), che prima andavano persi, '
+                        + 'e non scambia pi\u00f9 per civici gli accessi che ANNCSU registra senza numero.\n\n'
+                        + `${perFonti}I dati che hai in locale (${nomi}) sono stati letti con le regole di prima: premi Aggiorna per effettuare di nuovo il download.`
+                    : `${perFonti}Nei dati che hai in locale (${nomi}) non ci sono ancora: premi Aggiorna per effettuare di nuovo il download.`,
                 buttonText: 'Aggiorna',
                 action: 'riscarica-fonti'
             });
-        } catch (e) { log('avviso fonti locali non aggiornato:', e.message); }
+        } catch (e) { log('avviso sui dati da scaricare di nuovo non aggiornato:', e.message); }
     }
     async function riscaricaPerFonti() {
         const avvisa = await prontoPerDownloadDaNotifica();
         if (!avvisa) return;
         const regs = await idb.all('regioni');
-        const list = [...new Set(regs.flatMap(fontiMancanti).map(f => f.reg))];
+        const list = regioniDaRifare(regs);
         if (!list.length) { avvisa(`${SCRIPT_NAME}: i dati che hai in locale sono gi\u00e0 completi.`); aggiornaAvvisoFonti(regs); return; }
         await downloadRegions(list, 'Download dei dati aggiornati', ui.aggiorna);
     }
@@ -1470,9 +1486,12 @@
         const vecchie = (regs || []).filter(r => r.quando && (Date.now() - r.quando) / 86400000 > STALE_DAYS);
         const nuove = regioniConDatasetNuovo(regs);
         const fonti = [...new Set((regs || []).flatMap(fontiMancanti))];
-        const due = vecchie.length > 0 || nuove.length > 0 || fonti.length > 0;
+        const formato = (regs || []).filter(daRileggere);
+        const due = vecchie.length > 0 || nuove.length > 0 || fonti.length > 0 || formato.length > 0;
         ui.aggiorna.classList.toggle('wfit-due', due);
-        if (nuove.length) {
+        if (formato.length) {
+            ui.aggiorna.title = `${formato.map(r => r.nomeReg || r.reg).join(', ')}: dati letti da una versione precedente dello script. Premi per effettuare di nuovo il download.`;
+        } else if (nuove.length) {
             ui.aggiorna.title = `ANNCSU ha pubblicato dati nuovi per ${nuove.map(n => `${n.nome} (dataset del ${n.remoto})`).join(', ')}: premi per effettuare nuovamente il download.`;
         } else if (fonti.length) {
             ui.aggiorna.title = `${[...new Set(fonti.map(f => regNome(f.reg)))].join(', ')}: effettua di nuovo il download per avere anche i civici ${fonti.map(f => f.ente).join(' e ')}.`;
@@ -1490,13 +1509,9 @@
             if (regs.length) {
                 rebuildMemory(regs);
                 let s = `Cache pronta: ${fmtN(mem.n)} civici (${regs.map(r => r.nomeReg || r.reg).join(', ')}).${regionsFreshnessLabel(regs)}`;
-                if (regs.some(r => !r.pv || r.pv < 9)) {
-                    s += ` <span style="color:#c60"><b>Cache di una versione precedente: gli esponenti dei civici possono mancare o essere incompleti (es. 343/A, 20/1). Premi "Scarica regione" per rigenerarla.</b></span>`;
-                }
-                // dalla 0.3.3 i civici rossi di Genova, Savona e Firenze: le cache precedenti non li hanno
-                const senzaRossi = regs.filter(r => NUM_ROSSA_REG.has(r.reg) && (!r.pv || r.pv < 10));
-                if (senzaRossi.length) {
-                    s += ` <span style="color:#c60"><b>${senzaRossi.map(r => r.nomeReg || r.reg).join(' e ')}: cache di una versione precedente, senza i civici rossi di Genova, Savona e Firenze (1R, 3R/a). Riscarica ${pl(senzaRossi.length, 'la regione', 'le regioni')} per averli.</b></span>`;
+                const formato = regs.filter(daRileggere);
+                if (formato.length) {
+                    s += ` <span style="color:#c60"><b>${formato.map(r => r.nomeReg || r.reg).join(', ')}: dati letti da una versione precedente dello script. Mancano i civici dei comuni con la numerazione metrica (es. Lucca, Livigno) e gli accessi senza numero possono comparire come civici (es. /4). Premi "Aggiorna" per effettuare di nuovo il download.</b></span>`;
                 }
                 // colonna esponente sospetta: si vede nel pannello, non solo nel log
                 const bad = regs.filter(r => r.espShare > 0.5);
@@ -2254,7 +2269,7 @@
     // racc (facoltativo, regioni con fonti locali) riceve ogni civico, anche senza coordinate: vedi raccoglitoreAnncsu
     async function parseIndirToRecord(u8, reg, nomeReg, onProgress, racc) {
         const lons = growBuf(Float32Array), lats = growBuf(Float32Array),
-            gids = growBuf(Uint32Array), civn = growBuf(Uint16Array), cive = growBuf(Uint16Array);
+            gids = growBuf(Uint32Array), civn = growBuf(Uint32Array), cive = growBuf(Uint16Array);
         const groups = [];
         const gmap = new Map();
         const espDict = interner(65535);  // dizionario esponenti: indice 0 = nessuno
@@ -2266,6 +2281,7 @@
         let withEsp = 0; const espTally = new Map(); let mapSource = '?';
         // numerazione rossa (Genova, Savona, Firenze): quanti rossi e che valori ha SPECIFICITA
         let rossi = 0; const specTally = new Map();
+        let metrici = 0, senzaNum = 0;   // numeri presi da METRICO; accessi senza numero che ne dichiaravano uno
 
         const handleLine = line => {
             if (!line || line.length < 5) return;
@@ -2294,12 +2310,19 @@
             let nc = 0, es = '';
             if (mapping.civ >= 0) {
                 const raw = (f[mapping.civ] || '').trim();
-                nc = parseInt(raw, 10);
-                if (!isFinite(nc) || nc < 0 || nc > 65535) nc = 0;
+                nc = numeroCivico(raw);
                 const emb = /\/\s*([A-Za-z0-9]{1,4})\s*$/.exec(raw); // es. "21/A" tutto in un campo
                 if (emb) es = emb[1].toUpperCase();
             }
-            if (!es && mapping.esp >= 0) es = (f[mapping.esp] || '').trim().toUpperCase();
+            // numerazione metrica: CIVICO e' vuoto e il numero (la distanza in metri) sta in METRICO
+            if (!nc && mapping.met >= 0) { nc = numeroCivico(f[mapping.met]); if (nc) metrici++; }
+            if (!es && mapping.esp >= 0) es = espPulito(f[mapping.esp]);
+            const sp = mapping.spec >= 0 ? (f[mapping.spec] || '').trim().toUpperCase() : '';
+            // Accesso senza numero civico: non e' un civico. Resta nei dati solo per riconoscere la via.
+            if (!nc || (mapping.snc >= 0 && (f[mapping.snc] || '').trim()) || SENZA_NUM_RE.test(es) || SENZA_NUM_RE.test(sp)) {
+                if (nc || es) senzaNum++;
+                nc = 0; es = '';
+            }
             if (racc) racc.riga(bel, mapping.ist >= 0 ? (f[mapping.ist] || '').trim() : '', den, loc, nc, es, conCoord ? lon : NaN, conCoord ? lat : NaN);
             if (!conCoord) return;
             const key = bel + '|' + den + '|' + loc;
@@ -2311,7 +2334,6 @@
             // Solo civici con numero: un accesso senza numero resta com'e'.
             let esSalvato = es;
             if (mapping.spec >= 0 && NUM_ROSSA.has(bel)) {
-                const sp = (f[mapping.spec] || '').trim().toUpperCase();
                 specTally.set(sp || '(vuoto)', (specTally.get(sp || '(vuoto)') || 0) + 1);
                 if (nc > 0 && isSpecRossa(sp)) { esSalvato = ROSSO_TAG + es; rossi++; }
             }
@@ -2332,6 +2354,7 @@
             .map(([v, n]) => `${v} (${n})`).join(', ');
         log(`esponenti: ${withEsp} civici su ${tot} (${(quota * 100).toFixed(1)}%) \u2014 mappatura ${mapSource}` +
             (topEsp ? ` \u2014 pi\u00f9 frequenti: ${topEsp}` : ' \u2014 nessuno'));
+        log(`numerazione metrica: ${metrici} civici con il numero nel campo METRICO \u2014 accessi senza numero civico (civico 0, progressivo SNC): ${senzaNum}`);
         if (specTally.size) {
             const topSpec = [...specTally.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6)
                 .map(([v, n]) => `${v} (${n})`).join(', ');
@@ -2346,7 +2369,7 @@
                 `Controlla i valori qui sopra: se sono numeri consecutivi e non lettere, segnala il problema.`);
         }
         return {
-            reg, nomeReg, quando: Date.now(), count: lons.total, read, diag, pv: 10,
+            reg, nomeReg, quando: Date.now(), count: lons.total, read, diag, pv: PV,
             espShare: quota, espTop: topEsp, rossi,
             lons: lons.done().buffer,
             lats: lats.done().buffer,
@@ -2485,10 +2508,30 @@
         return parseFloat(String(s).trim().replace(',', '.'));
     }
 
+    // Il numero di una riga ANNCSU. Nel file i campi che lo danno sono cinque:
+    //  - CIVICO: il numero secondo la successione naturale. E' 0 quando l'accesso non ha un numero:
+    //    in quel caso l'ESPONENTE, se e' una cifra, e' solo un progressivo (1, 2, 3... via per via),
+    //    non un civico. Sono 73.000 righe, quasi tutte nel Salento (dataset del 01/12/2026);
+    //  - METRICO: il numero nei comuni con la numerazione metrica (la distanza in metri dall'inizio
+    //    della via). E' alternativo a CIVICO: se c'e' l'uno manca l'altro. 231 comuni, 163.000 righe
+    //    (Lucca, Camaiore, Livigno...); arriva a 6 cifre;
+    //  - ESPONENTE: la parte dopo la barra (343/A, 20/1);
+    //  - PROGRESSIVO_SNC: se c'e', la riga e' un accesso senza numero civico: il CIVICO che porta e'
+    //    quello dell'accesso numerato piu' vicino ("116 snc 3"), non il suo. 815.000 righe;
+    //  - SPECIFICITA: rosso e nero (vedi NUM_ROSSA), e in qualche comune la sigla SNC.
+    // Massimo 6 cifre, come il campo METRICO.
+    const numeroCivico = v => { const n = parseInt(v, 10); return n > 0 && n <= 999999 ? n : 0; };
+    // Esponente ripulito: maiuscolo e senza i separatori che alcuni comuni scrivono nel campo
+    // ("/B", "-A", "^1", "B/" sono B, A, 1, B; lo script la barra la mette da se'). NULL e' un campo vuoto.
+    const ESP_BORDI_RE = /^[\s/\\^_.,;:-]+|[\s/\\^_.,;:-]+$/g;
+    const espPulito = v => { const e = String(v || '').toUpperCase().replace(ESP_BORDI_RE, ''); return e === 'NULL' ? '' : e; };
+    // "Senza numero civico" scritto nell'esponente o in SPECIFICITA: SNC, SN, S.N., oppure in coda (A SNC)
+    const SENZA_NUM_RE = /(?:^|[\s/.-])S\.?N\.?C?\.?$/;
+
     // Mappatura dall'intestazione ufficiale del file INDIR (schema reale:
     // CODICE_COMUNE;CODICE_ISTAT;PROGRESSIVO_NAZIONALE;CODICE_COMUNALE;ODONIMO;LOCALITA';
     // DIZIONE_LINGUA1;DIZIONE_LINGUA2;PROGRESSIVO_ACCESSO;CODICE_COMUNALE_ACCESSO;CIVICO;
-    // ESPONENTE;SPECIFICITA;METRICO;COORD_X_COMUNE;COORD_Y_COMUNE;QUOTA;METODO)
+    // ESPONENTE;SPECIFICITA;METRICO;PROGRESSIVO_SNC;COORD_X_COMUNE;COORD_Y_COMUNE;QUOTA;METODO)
     function detectHeaderMapping(f) {
         const norm = f.map(s => String(s || '').replace(/["'\s]/g, '').toUpperCase());
         const find = pred => norm.findIndex(pred);
@@ -2500,6 +2543,8 @@
             civ: find(h => h === 'CIVICO'),
             esp: find(h => h === 'ESPONENTE'),
             spec: find(h => h.startsWith('SPECIFICIT')),   // SPECIFICITA / SPECIFICITA' / SPECIFICITÀ
+            met: find(h => h === 'METRICO'),
+            snc: find(h => h === 'PROGRESSIVO_SNC'),
             lon: find(h => h.startsWith('COORD_X') || h === 'LON' || h === 'LONGITUDE'),
             lat: find(h => h.startsWith('COORD_Y') || h === 'LAT' || h === 'LATITUDE')
         };
@@ -2682,7 +2727,7 @@
         const province = fonti.every(f => f.province) ? new Set(fonti.flatMap(f => f.province)) : null;
         const testi = interner(Infinity);
         const den = growBuf(Uint32Array), loc = growBuf(Uint32Array), bel = growBuf(Uint32Array), ist = growBuf(Uint32Array),
-            esp = growBuf(Uint32Array), num = growBuf(Uint16Array), lon = growBuf(Float32Array), lat = growBuf(Float32Array);
+            esp = growBuf(Uint32Array), num = growBuf(Uint32Array), lon = growBuf(Float32Array), lat = growBuf(Float32Array);
         return {
             riga(b, i, d, l, n, e, x, y) {
                 if (province && !province.has(i.slice(0, 3))) return;
@@ -2881,7 +2926,7 @@
         const n0 = rec.count, n = n0 + extra.length;
         const cresci = (Type, buf) => { const a = new Type(n); a.set(new Type(buf)); return a; };
         const lons = cresci(Float32Array, rec.lons), lats = cresci(Float32Array, rec.lats), gids = cresci(Uint32Array, rec.gids),
-            civn = cresci(Uint16Array, rec.civn), cive = cresci(Uint16Array, rec.cive);
+            civn = cresci(Uint32Array, rec.civn), cive = cresci(Uint16Array, rec.cive);
         const gmap = new Map(rec.groups.map((g, i) => [g[2] + '|' + g[0] + '|' + g[1], i]));
         const espDict = interner(65535);
         for (const e of rec.esps) espDict.index(e);   // stesso ordine: gli indici esistenti non cambiano
@@ -2935,7 +2980,7 @@
         const lons = new Float32Array(total);
         const lats = new Float32Array(total);
         const gids = new Uint32Array(total);
-        const civn = new Uint16Array(total);
+        const civn = new Uint32Array(total);
         const cive = new Uint16Array(total);
         const groups = [];
         const espDict = interner(65535);
@@ -2946,7 +2991,8 @@
             for (const g of r.groups) groups.push([g[0], g[1], g[2], r.fileDate || null]);
             lons.set(new Float32Array(r.lons), base);
             lats.set(new Float32Array(r.lats), base);
-            if (r.civn) civn.set(new Uint16Array(r.civn), base);
+            // fino al formato 10 il numero stava in 16 bit
+            if (r.civn) civn.set(new (daRileggere(r) ? Uint16Array : Uint32Array)(r.civn), base);
             // rimappa gli esponenti locali del record sul dizionario globale
             let emapLocal = null;
             if (r.cive && r.esps) {
@@ -4127,10 +4173,12 @@
                 const g = mem.gids[i];
                 let r = results.get(g);
                 if (!r) { r = { dist: d, count: 0, uniq: new Set() }; results.set(g, r); }
-                // civici distinti: numero + esponente; gli accessi senza numero contano singolarmente
-                const cv = mem.civn[i] || 0, ce = mem.cive[i] || 0;
-                r.uniq.add((cv || ce) ? cv * 1024 + ce : -(i + 1));
                 if (d < r.dist) r.dist = d;
+                // Un accesso senza numero civico dice solo che qui passa quella via: non si conta
+                // fra i civici, non si disegna e non entra nell'elenco.
+                const cv = mem.civn[i] || 0;
+                if (!cv) return;
+                r.uniq.add(cv * 65536 + (mem.cive[i] || 0)); // civici distinti: numero + esponente
                 const prev = ptBest.get(i);
                 if (!prev) ptBest.set(i, { i, g, d });
                 else if (d < prev.d) prev.d = d;
@@ -4155,8 +4203,6 @@
         // posizione e' quella giusta. Attenzione: qui i record sono gia' unici (vedi ptBest), quindi
         // una ripetizione e' una ripetizione vera dell'archivio, non lo stesso punto contato due volte. Le ripetizioni le marchiamo (dup) e le mostriamo:
         // in elenco arrivano spuntate solo le prime occorrenze, le altre restano visibili da valutare.
-        // Unica eccezione: gli accessi SENZA numero identici allo stesso punto, che non aggiungono
-        // nulla da valutare (stesso puntino sulla mappa, nessun numero da confrontare).
         lastPtsByG = new Map();
         pts.sort((a, b) => a.d - b.d); // ordine per distanza: la prima occorrenza e' la piu' vicina
         const seenHN = new Map();      // chiave -> {n, lon, lat} della prima occorrenza
@@ -4166,16 +4212,13 @@
             const cv = mem.civn[p.i] || 0, ce = mem.cive[p.i] || 0;
             const label = civLabel(cv, ce ? mem.esps[ce] : '');
             const lon = mem.lons[p.i], lat = mem.lats[p.i];
-            // numerati: chiave odonimo + numero/esponente (il punto NON entra nella chiave: cosi'
-            // due rilievi dello stesso civico a pochi metri risultano ripetizioni dello stesso numero)
-            const key = label
-                ? p.g + '|#' + label
-                : p.g + '|@' + Math.round(lon * 1e5) + '|' + Math.round(lat * 1e5);
+            // chiave: odonimo + numero/esponente (il punto NON entra nella chiave: cosi' due
+            // rilievi dello stesso civico a pochi metri risultano ripetizioni dello stesso numero)
+            const key = p.g + '|#' + label;
             const first = seenHN.get(key);
             const rep = first ? first.n : 0;
             if (!first) seenHN.set(key, { n: 1, lon, lat });
             else first.n++;
-            if (!label && rep) continue; // accesso senza numero gia' visto in quel punto esatto
             // quanto dista dalla prima occorrenza? e' il dato che dice se e' rumore d'archivio
             // (pochi metri, stesso portone rilevato due volte) o un secondo accesso vero
             const twinD = first ? haversine(first.lon, first.lat, lon, lat) : 0;
@@ -5021,7 +5064,7 @@
             const infoRow = document.createElement('div');
             infoRow.innerHTML = `<span class="wfit-muted">Comune: <b>${escapeHtml(r.comune)}</b>` +
                 (r.locality ? ` &middot; Localit&agrave;: ${escapeHtml(toWazeCase(r.locality))}` : '') +
-                ` &middot; ~${Math.round(r.dist)} m &middot; ${r.count} ${pl(r.count, 'civico', 'civici')}` +
+                ` &middot; ~${Math.round(r.dist)} m &middot; ${r.count ? r.count + ' ' + pl(r.count, 'civico', 'civici') : 'nessun civico'}` +
                 (r.fileDate ? ` &middot; dati ANNCSU del ${r.fileDate}` : '') + `</span>`;
             div.appendChild(infoRow);
 
@@ -5088,7 +5131,7 @@
         if (nascoste.length) {
             const d = document.createElement('div');
             d.className = 'wfit-muted wfit-vicine';
-            const elenco = nascoste.map(x => `${toWazeCase(x.r.name)} (${x.r.count} ${pl(x.r.count, 'civico', 'civici')})`).join(' \u00b7 ');
+            const elenco = nascoste.map(x => toWazeCase(x.r.name) + (x.r.count ? ` (${x.r.count} ${pl(x.r.count, 'civico', 'civici')})` : '')).join(' \u00b7 ');
             d.textContent = (mostraVieVicine ? 'Vie vicine non in lista: ' : 'Ignorati i civici di vie vicine non in lista: ') + elenco + ' ';
             d.title = 'Sono i civici di strade accanto a quella che hai catturato (traverse, incroci): cadono nel raggio, '
                 + 'ma su Waze appartengono a un\'altra via che non hai in lista. Per questo non hanno una scheda e non sono disegnati sulla mappa. '

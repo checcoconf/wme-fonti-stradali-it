@@ -504,8 +504,45 @@ separatamente per le due serie. Nella casella la `R` attaccata al numero vuol di
 (anche scritta `3r`), mentre con la barra è l'esponente di un nero: `3/R` è il nero 3 con esponente R,
 distinto dal rosso `3R`.
 
-Serve una cache generata dalla 0.3.3 in poi: se avevi già scaricato Liguria o Toscana, il pannello te
-lo ricorda e basta riscaricarle.
+### Quali accessi di ANNCSU sono numeri civici
+
+In ANNCSU ogni riga è un **accesso** (portone, cancello, passo carrabile), e non tutti hanno un numero.
+Lo script propone come civici solo quelli che ce l'hanno:
+
+| In ANNCSU | Nello script |
+|---|---|
+| `CIVICO` valorizzato, con o senza `ESPONENTE` | civico: `12`, `12/A`, `12/BIS`, `20/1` |
+| `CIVICO` vuoto e `METRICO` valorizzato | civico: il numero è `METRICO`, con l'eventuale esponente (`413/A`) |
+| `CIVICO` a 0 | accesso senza numero |
+| `PROGRESSIVO_SNC` valorizzato | accesso senza numero |
+| `ESPONENTE` o `SPECIFICITA` uguali a SNC | accesso senza numero |
+
+**Numerazione metrica.** In circa 230 comuni (Lucca, Camaiore, Livigno, Sabaudia…) il numero non segue
+la successione 1, 2, 3 ma è la **distanza in metri** dall'inizio della via. ANNCSU lo registra nel campo
+`METRICO` e lascia vuoto `CIVICO`: lo script li legge come numeri normali. Possono arrivare a 6 cifre
+sulle strade lunghe (`68945` al km 68,9): oltre le 5 cifre finiscono fra i *da verificare*.
+
+**Accessi senza numero.** Sono circa 900.000 in tutta Italia. Lo script mostra solo civici sicuri:
+questi accessi **non vengono disegnati sulla mappa e non entrano nell'elenco**. Servono soltanto a
+riconoscere il nome della via.
+
+- con `CIVICO` a 0 la cifra che a volte c'è in `ESPONENTE` è solo un progressivo (1, 2, 3… via per via,
+  quasi tutti nel Salento), non un civico: prima comparivano come `/4`, `/5`;
+- con `PROGRESSIVO_SNC` il `CIVICO` della riga è quello dell'accesso numerato più vicino («116 snc 3»),
+  non il suo: prima comparivano come ripetizioni dello stesso numero.
+
+In circa 43.000 casi (644 comuni) il numero marcato da `PROGRESSIVO_SNC` non ha un'altra riga nella
+stessa via: potrebbe essere un civico vero con il campo compilato per errore, ma dai dati non si può
+dire, quindi resta fuori anche lui. Se su Street View uno di questi ha la targhetta, lo aggiungi con
+*Aggiungi al centro mappa*.
+
+**Esponenti ripuliti.** Alcuni comuni scrivono un separatore nel campo: `/B`, `-A`, `^1`, `B/` diventano
+`B`, `A`, `1`, `B`.
+
+I dati in locale vanno scaricati con la 1.2.1 o successiva: se li avevi da prima, il pulsante
+**Aggiorna** si accende e una notifica nella campanella te lo ricorda. Il conteggio dei civici
+utilizzabili comune per comune, con le stesse regole, è in
+[anncsu-report](https://github.com/checcoconf/anncsu-report).
 
 ### Cosa vedi nell'elenco
 

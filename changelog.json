@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.2.1",
+    "date": "2026-12-27",
+    "changes": {
+      "it": "<ul><li><b>Numerazione metrica.</b> In circa 230 comuni (Lucca, Camaiore, Livigno, Sabaudia&hellip;) il numero civico &egrave; la distanza in metri dall'inizio della via e ANNCSU lo registra in un campo a parte. Lo script non lo leggeva: quei civici comparivano senza numero, o come <i>/A</i>, <i>/B</i>. Ora sono civici normali (<i>413</i>, <i>413/A</i>): oltre 120.000 in pi&ugrave; in tutta Italia.</li><li><b>Solo civici veri.</b> ANNCSU elenca anche circa 900.000 ingressi a cui il comune non ha assegnato un numero. Lo script li mostrava come se fossero civici: <i>/4</i>, <i>/5</i> (soprattutto nel Salento), un secondo <i>116</i> accanto a quello vero, oppure un pallino senza numero. Ora non vengono pi&ugrave; mostrati: sulla mappa e nell'elenco restano solo i civici con il loro numero.</li><li><b>Esponenti ripuliti</b>: <i>/B</i>, <i>-A</i>, <i>^1</i> diventano <i>B</i>, <i>A</i>, <i>1</i>.</li><li><b>Serve un nuovo download dei dati</b>: premi <i>Aggiorna</i> (il pulsante si accende da solo e arriva una notifica nella campanella).</li><li>Un grazie a <b>superguru75</b>, che ha fatto notare il bug!</li></ul>"
+    }
+  },
+  {
     "version": "1.2.0",
     "date": "2026-11-28",
     "changes": {
